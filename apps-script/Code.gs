@@ -79,8 +79,12 @@ function doPost(e) {
     const d = JSON.parse(e.postData.contents);
     if (d.key !== SHARED_KEY) return out({ ok: false, error: 'Not allowed' });
     BIKE_RUNS = null; DUP_INDEX = null; SPLIT_INDEX = null;
-    // the ERP server (erp.avipsolar.in) reads a full copy; it has its own key and is not an app
-    if (d.kind === 'erpExport') return out(Object.assign({ ok: true }, erpExport_(d)));
+    // the ERP server (erp.avipsolar.in) has its own key and is not an app
+    if (String(d.kind).indexOf('erp') === 0) return out(Object.assign({ ok: true }, erpBridge_(d)));
+    // after the move to the ERP server this sheet is only a copy: apps are sent to the new address
+    if (PropertiesService.getScriptProperties().getProperty('ERP_MASTER') === '1') {
+      return out({ ok: false, moved: true, error: 'The office server has moved. Close the app and open it again.' });
+    }
     // updates are compulsory: an app older than the latest release gets no data, only "update"
     const need = requiredVersion_();
     // apps from before this check (1.0.161 and older) send no version: they count as 1.0.161
@@ -104,13 +108,89 @@ function doPost(e) {
  * Script Properties as ERP_SYNC_KEY (never in the code): without that property, nothing is given.
  * Dates go as "yyyy-MM-dd HH:mm:ss" (India time); everything else as it is in the sheet.
  */
-function erpExport_(d) {
+function erpKey_(d) {
   const want = String(PropertiesService.getScriptProperties().getProperty('ERP_SYNC_KEY') || '');
   const got = String(d.syncKey || '');
   if (want.length < 24 || got.length !== want.length) throw new Error('Not allowed');
   let diff = 0;
   for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ got.charCodeAt(i);
   if (diff !== 0) throw new Error('Not allowed');
+}
+
+/**
+ * Everything the ERP server may ask of this sheet. All of it needs ERP_SYNC_KEY.
+ *  erpExport  – readable copy of the three data tabs (dashboard, before the move)
+ *  erpDump    – exact copy of every tab, dates kept as dates (the move itself)
+ *  erpAuth    – passes a login question on to AVIP Auth (the server has no login key of its own)
+ *  erpPhoto   – one bill or odometer photo from Drive, by file id
+ *  erpMirror  – after the move: the server's changes written into this sheet, in order
+ *  erpCutover – after the move: apps asking this address are told to open the app again
+ */
+function erpBridge_(d) {
+  erpKey_(d);
+  const props = PropertiesService.getScriptProperties();
+  if (d.kind === 'erpExport') return erpExport_(d);
+  if (d.kind === 'erpAuth') {
+    if (['login', 'setPin', 'verify', 'users'].indexOf(d.authKind) < 0) throw new Error('unknown kind');
+    return { auth: authCall_(APP, d.authKind, d.body || {}) };
+  }
+  if (d.kind === 'erpPhoto') {
+    const blob = DriveApp.getFileById(String(d.id)).getBlob();
+    return { mime: blob.getContentType(), name: blob.getName(), data: Utilities.base64Encode(blob.getBytes()) };
+  }
+  if (d.kind === 'erpState') return { master: props.getProperty('ERP_MASTER') === '1', mirrorSeq: Number(props.getProperty('ERP_MIRROR_SEQ') || 0) };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    if (d.kind === 'erpCutover') {
+      if (d.on) props.setProperty('ERP_MASTER', '1'); else props.deleteProperty('ERP_MASTER');
+      if (d.on && d.resetMirror) props.setProperty('ERP_MIRROR_SEQ', '0');
+      return { master: !!d.on };
+    }
+    if (d.kind === 'erpDump') {
+      return { at: Date.now(), sheets: book().getSheets().map(function (sh) {
+        const nr = sh.getLastRow(), nc = sh.getLastColumn();
+        const vals = nr && nc ? sh.getRange(1, 1, nr, nc).getValues() : [];
+        return { name: sh.getName(), rows: vals.map(function (r) { return r.map(function (v) { return v instanceof Date ? { d: v.getTime() } : v; }); }) };
+      }) };
+    }
+    if (d.kind === 'erpMirror') {
+      let last = Number(props.getProperty('ERP_MIRROR_SEQ') || 0), done = 0;
+      (d.batches || []).forEach(function (b) {
+        if (!(b.seq > last)) return;               // sent twice: already written
+        (b.ops || []).forEach(erpMirrorOp_);
+        last = b.seq; done++;
+        props.setProperty('ERP_MIRROR_SEQ', String(last));
+      });
+      SpreadsheetApp.flush();
+      return { mirrorSeq: last, applied: done };
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  throw new Error('unknown kind');
+}
+
+/** One change from the server: { s: tab, del: row } or { s: tab, set: [[row, col, value], …] }. */
+function erpMirrorOp_(op) {
+  const sh = book().getSheetByName(op.s) || book().insertSheet(op.s);
+  if (op.del) { if (op.del <= sh.getMaxRows()) sh.deleteRow(op.del); return; }
+  const val = function (v) { return v && typeof v === 'object' && 'd' in v ? new Date(v.d) : v; };
+  const cells = (op.set || []).slice().sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+  let i = 0;
+  while (i < cells.length) {
+    // cells side by side in one row are written together
+    let j = i;
+    while (j + 1 < cells.length && cells[j + 1][0] === cells[i][0] && cells[j + 1][1] === cells[j][1] + 1) j++;
+    const r = cells[i][0], c = cells[i][1], n = j - i + 1;
+    if (r > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), r - sh.getMaxRows() + 200);
+    if (c + n - 1 > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), c + n - 1 - sh.getMaxColumns());
+    sh.getRange(r, c, 1, n).setValues([cells.slice(i, j + 1).map(function (x) { return val(x[2]); })]);
+    i = j + 1;
+  }
+}
+
+function erpExport_(d) {
   const dump = function (name) {
     const sh = book().getSheetByName(name);
     if (!sh) return { headers: [], rows: [] };
