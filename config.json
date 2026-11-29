@@ -1,4 +1,5 @@
 {
-  "endpoint": "https://script.google.com/macros/s/AKfycbzWwZfbY2N8zak3KFi5CW9UjmTxHLZb6y0Zk-qVsSSwtIlC-ftJdoZFuT466QD1f9xe/exec",
-  "note": "Apps Script web app /exec URL of the AVIP Solar – Team Expense Tracker sheet. Phones read this file on every launch, so no app update is needed when it changes."
+  "endpoint": "https://erp.avipsolar.in/api/expense",
+  "sheetEndpoint": "https://script.google.com/macros/s/AKfycbzWwZfbY2N8zak3KFi5CW9UjmTxHLZb6y0Zk-qVsSSwtIlC-ftJdoZFuT466QD1f9xe/exec",
+  "note": "endpoint: where the phones send their work (the AVIP Solar ERP server since 29 Nov 2026). Phones read this file on every launch, so no app update is needed when it changes. sheetEndpoint: the Apps Script web app of the Team Expense Tracker sheet, now a live copy; the server and the script deploy use it."
 }

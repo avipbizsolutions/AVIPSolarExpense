@@ -84,8 +84,8 @@ jobs:
           cp ../apps-script/Code.gs ../apps-script/AuthClient.gs .
           node -e "new Function(require('fs').readFileSync('Code.gs','utf8'))"
           clasp push -f
-          # the deployment the phones use is the one in config.json (…/macros/s/<deployment id>/exec)
-          ID=$(sed -n 's#.*"endpoint"[^"]*"https://script.google.com/macros/s/\([^/"]*\)/exec".*#\1#p' ../config.json)
+          # the deployment in use is the one in config.json, under sheetEndpoint (…/macros/s/<deployment id>/exec)
+          ID=$(sed -n 's#.*"sheetEndpoint"[^"]*"https://script.google.com/macros/s/\([^/"]*\)/exec".*#\1#p' ../config.json)
           [ -n "$ID" ] || ID=$(printf '%s' "$DEPLOYMENT_ID" | tr -d '[:space:]' | sed 's#.*/macros/s/##; s#/exec.*##')
           clasp create-deployment -i "$ID" -d "GitHub ${GITHUB_SHA::7}" 2>&1 | tee deploy.log
           if grep -qiE "invalid|error|not found|denied" deploy.log || ! grep -qE "@[0-9]+" deploy.log; then
