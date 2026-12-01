@@ -24,6 +24,9 @@
  *   To reset a forgotten PIN: type a new temporary 4-digit PIN in the PIN cell.
  *   Status "Disabled" blocks the person from every app within 5 minutes.
  *   A blank app role means the person cannot open that app.
+ *
+ * Founders can also set each person's app roles and Status from the web dashboard (erp.avipsolar.in → Users).
+ * Every such change is written to the "Access Log" tab. The sheet can still be edited by hand as before.
  */
 
 const TZ = 'Asia/Kolkata';
@@ -73,6 +76,8 @@ const HANDLERS = {
   setPin: setPin,
   verify: verify,
   users: users,
+  directory: directory,
+  setAccess: setAccess,
 };
 
 /** Run once from the editor. */
@@ -309,4 +314,89 @@ function users(d) {
       .filter(function (u) { return u.active && u.roles[d.app]; })
       .map(function (u) { return { id: u.id, name: u.name, mobile: u.mobile, team: u.team, designation: u.designation, role: u.roles[d.app] }; }),
   };
+}
+
+// ------------------------------------------------------------------ access set from the web dashboard
+
+// Roles each app understands. A value already used in the sheet's column is accepted too.
+const ROLE_CHOICES = {
+  sales: ['Sales Executive', 'Manager', 'Founder', 'Franchisee', 'Backend Team'],
+  installation: ['Sales', 'Manager', 'Dispatch', 'Installation'],
+  expense: ['Member', 'Approver', 'Accounts', 'Admin'],
+};
+
+/** The person asking must be an active founder: Sales App Role "Founder" or Expense App Role "Admin". */
+function founderOnly_(list, byId) {
+  const by = list.filter(function (x) { return x.id !== '' && x.id === clean(byId); })[0];
+  if (!by || !by.active || (by.roles.sales !== 'Founder' && by.roles.expense !== 'Admin')) throw new Error('Only a founder can see or change app access.');
+  return by;
+}
+
+function roleChoices_(list) {
+  const out = {};
+  Object.keys(ROLE_CHOICES).forEach(function (app) {
+    const all = ROLE_CHOICES[app].slice();
+    list.forEach(function (u) { if (u.roles[app] && all.indexOf(u.roles[app]) < 0) all.push(u.roles[app]); });
+    out[app] = all;
+  });
+  return out;
+}
+
+function personOut_(u) {
+  return { id: u.id, name: u.name, mobile: u.mobile, designation: u.designation, team: u.team, active: u.active,
+    roles: { sales: u.roles.sales, installation: u.roles.installation, expense: u.roles.expense } };
+}
+
+/** Everyone in the Users tab (disabled people and people without any app too), for the founders' Users page. No PINs. */
+function directory(d) {
+  const list = readUsers().list;
+  founderOnly_(list, d.byId);
+  return { people: list.map(personOut_), choices: roleChoices_(list) };
+}
+
+/**
+ * A founder sets one person's app roles and Status. d: { byId, id, roles: { sales, installation, expense }, active }.
+ * Only what is sent is changed. A founder cannot take away their own founder access or disable themselves
+ * (another founder does that), so the dashboard can never be left without a founder by one wrong click.
+ */
+function setAccess(d) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const all = readUsers();
+    const by = founderOnly_(all.list, d.byId);
+    const hits = all.list.filter(function (x) { return x.id !== '' && x.id === clean(d.id); });
+    if (hits.length !== 1) throw new Error(hits.length ? 'Two people have this Employee ID in the Team Directory. Correct the sheet first.' : 'This person is not in the Team Directory.');
+    const u = hits[0];
+    const choices = roleChoices_(all.list);
+    const changes = [];
+    const roles = d.roles || {};
+    Object.keys(ROLE_CHOICES).forEach(function (app) {
+      if (roles[app] === undefined || roles[app] === null) return;
+      const want = clean(roles[app]);
+      if (want === u.roles[app]) return;
+      if (want !== '' && choices[app].indexOf(want) < 0) throw new Error('"' + want + '" is not a role of ' + APP_NAME[app] + '.');
+      if (u.id === by.id && ((app === 'sales' && u.roles.sales === 'Founder') || (app === 'expense' && u.roles.expense === 'Admin')))
+        throw new Error('You cannot change your own founder role. Ask another founder to do it.');
+      changes.push({ col: all.col[app], value: want, text: APP_ROLE_COLUMN[app] + ': ' + (u.roles[app] || 'none') + ' → ' + (want || 'none') });
+    });
+    if (d.active === true || d.active === false) {
+      if (d.active !== u.active) {
+        if (!d.active && u.id === by.id) throw new Error('You cannot disable yourself. Ask another founder to do it.');
+        changes.push({ col: all.col.status, value: d.active ? 'Active' : 'Disabled', text: 'Status: ' + (u.active ? 'Active' : 'Disabled') + ' → ' + (d.active ? 'Active' : 'Disabled') });
+      }
+    }
+    changes.forEach(function (c) { setCell(all.sh, u.row, c.col, c.value); });
+    if (changes.length) {
+      const book = SpreadsheetApp.getActiveSpreadsheet();
+      let log = book.getSheetByName('Access Log');
+      if (!log) { log = book.insertSheet('Access Log'); log.appendRow(['When', 'Changed By', 'Person', 'Employee ID', 'Change']); }
+      log.appendRow([new Date(), by.name, u.name, u.id, changes.map(function (c) { return c.text; }).join('; ')]);
+      SpreadsheetApp.flush();
+    }
+    const after = readUsers().list.filter(function (x) { return x.row === u.row; })[0];
+    return { person: personOut_(after), changed: changes.map(function (c) { return c.text; }) };
+  } finally {
+    try { lock.releaseLock(); } catch (_) {}
+  }
 }

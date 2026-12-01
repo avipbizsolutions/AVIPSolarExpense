@@ -131,7 +131,7 @@ function erpBridge_(d) {
   const props = PropertiesService.getScriptProperties();
   if (d.kind === 'erpExport') return erpExport_(d);
   if (d.kind === 'erpAuth') {
-    if (['login', 'setPin', 'verify', 'users'].indexOf(d.authKind) < 0) throw new Error('unknown kind');
+    if (['login', 'setPin', 'verify', 'users', 'directory', 'setAccess'].indexOf(d.authKind) < 0) throw new Error('unknown kind');
     return { auth: authCall_(APP, d.authKind, d.body || {}) };
   }
   if (d.kind === 'erpPhoto') {
