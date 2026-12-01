@@ -25,8 +25,10 @@
  *   Status "Disabled" blocks the person from every app within 5 minutes.
  *   A blank app role means the person cannot open that app.
  *
- * Founders can also set each person's app roles and Status from the web dashboard (erp.avipsolar.in → Users).
- * Every such change is written to the "Access Log" tab. The sheet can still be edited by hand as before.
+ * App access is managed on the web dashboard (erp.avipsolar.in → Users) by the founders: roles, Active / Disabled,
+ * new people, temporary PINs. After the move to the ERP server (ERP_MASTER = 1 in Script Properties) this script
+ * only passes every login question on to the server, and this sheet is a copy the server keeps up to date:
+ * typing in it changes nothing. Every change made on the dashboard is listed in the "Access Log" tab.
  */
 
 const TZ = 'Asia/Kolkata';
@@ -56,6 +58,10 @@ function doPost(e) {
   try {
     const d = JSON.parse(e.postData.contents);
     if (!d.serverKey || d.serverKey !== serverKey()) return out({ ok: false, error: 'Not allowed' });
+    // the ERP server's own questions (the move, and the copy of its changes back into this sheet)
+    if (String(d.kind).indexOf('erp') === 0) { const r = erpBridge_(d) || {}; r.ok = true; return out(r); }
+    // after the move the ERP server is the login service: every question is passed on to it, unchanged
+    if (erpMoved_()) return erpForward_(e.postData.contents);
     const handler = HANDLERS[d.kind];
     if (!handler) return out({ ok: false, error: 'unknown kind' });
     if (!APP_ROLE_COLUMN[d.app]) return out({ ok: false, error: 'Unknown app' });
@@ -78,6 +84,9 @@ const HANDLERS = {
   users: users,
   directory: directory,
   setAccess: setAccess,
+  addUser: addUser,
+  editUser: editUser,
+  resetPin: resetPin,
 };
 
 /** Run once from the editor. */
@@ -387,16 +396,204 @@ function setAccess(d) {
       }
     }
     changes.forEach(function (c) { setCell(all.sh, u.row, c.col, c.value); });
-    if (changes.length) {
-      const book = SpreadsheetApp.getActiveSpreadsheet();
-      let log = book.getSheetByName('Access Log');
-      if (!log) { log = book.insertSheet('Access Log'); log.appendRow(['When', 'Changed By', 'Person', 'Employee ID', 'Change']); }
-      log.appendRow([new Date(), by.name, u.name, u.id, changes.map(function (c) { return c.text; }).join('; ')]);
-      SpreadsheetApp.flush();
-    }
+    if (changes.length) accessLog_(by, u, changes.map(function (c) { return c.text; }).join('; '));
     const after = readUsers().list.filter(function (x) { return x.row === u.row; })[0];
     return { person: personOut_(after), changed: changes.map(function (c) { return c.text; }) };
   } finally {
     try { lock.releaseLock(); } catch (_) {}
+  }
+}
+
+/** Writes one line in the Access Log. Never a PIN. */
+function accessLog_(by, u, text) {
+  const book = SpreadsheetApp.getActiveSpreadsheet();
+  let log = book.getSheetByName('Access Log');
+  if (!log) { log = book.insertSheet('Access Log'); log.appendRow(['When', 'Changed By', 'Person', 'Employee ID', 'Change']); }
+  log.appendRow([new Date(), by.name, u.name, u.id, text]);
+}
+
+function tempPin_(v) {
+  const pin = clean(v);
+  if (!/^\d{4}$/.test(pin)) throw new Error('The temporary PIN must be 4 digits.');
+  return pin;
+}
+
+/** A founder adds a person. d: { byId, name, mobile, designation, team, roles, pin }. The next Employee ID is given. */
+function addUser(d) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const all = readUsers();
+    const by = founderOnly_(all.list, d.byId);
+    const name = clean(d.name).slice(0, 80), mobile = last10(d.mobile), pin = tempPin_(d.pin);
+    if (!name) throw new Error('Enter the name.');
+    if (mobile.length !== 10) throw new Error('Enter the 10-digit mobile number.');
+    if (all.list.some(function (x) { return x.mobile === mobile; })) throw new Error('This mobile number is already in the Team Directory.');
+    const choices = roleChoices_(all.list), roles = d.roles || {};
+    Object.keys(ROLE_CHOICES).forEach(function (app) {
+      const want = clean(roles[app]);
+      if (want !== '' && choices[app].indexOf(want) < 0) throw new Error('"' + want + '" is not a role of ' + APP_NAME[app] + '.');
+    });
+    let top = 0;
+    all.list.forEach(function (x) { const m = /^AVIP(\d+)$/.exec(x.id); if (m) top = Math.max(top, Number(m[1])); });
+    const id = 'AVIP' + (top + 1 < 1000 ? ('00' + (top + 1)).slice(-3) : String(top + 1));
+    const headers = all.sh.getRange(1, 1, 1, all.sh.getLastColumn()).getValues()[0].map(clean);
+    const row = headers.map(function () { return ''; });
+    const put = function (c, v) { if (c >= 0) row[c] = v; };
+    put(all.col.id, id); put(all.col.name, name); put(all.col.mobile, mobile);
+    put(all.col.designation, clean(d.designation).slice(0, 60)); put(all.col.team, clean(d.team).slice(0, 40));
+    put(all.col.status, 'Active'); put(all.col.pin, pin); put(all.col.salt, ''); put(all.col.must, true); put(all.col.fails, 0);
+    Object.keys(ROLE_CHOICES).forEach(function (app) { put(all.col[app], clean(roles[app])); });
+    put(headers.indexOf('Added On'), new Date());
+    all.sh.appendRow(row);
+    accessLog_(by, { name: name, id: id }, 'Added. ' + Object.keys(ROLE_CHOICES).map(function (app) { return APP_ROLE_COLUMN[app] + ': ' + (clean(roles[app]) || 'none'); }).join('; '));
+    const after = readUsers().list.filter(function (x) { return x.id === id; })[0];
+    return { person: personOut_(after) };
+  } finally {
+    try { lock.releaseLock(); } catch (_) {}
+  }
+}
+
+function oneUser_(all, id) {
+  const hits = all.list.filter(function (x) { return x.id !== '' && x.id === clean(id); });
+  if (hits.length !== 1) throw new Error(hits.length ? 'Two people have this Employee ID. Correct the directory first.' : 'This person is not in the Team Directory.');
+  return hits[0];
+}
+
+/** A founder corrects a person's name, mobile number, designation or team. Only what is sent is changed. */
+function editUser(d) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const all = readUsers();
+    const by = founderOnly_(all.list, d.byId), u = oneUser_(all, d.id), changes = [];
+    const set = function (key, label, value) {
+      if (value === undefined || value === null) return;
+      if (value === u[key]) return;
+      changes.push({ col: all.col[key], value: value, text: label + ': ' + (u[key] || 'blank') + ' → ' + (value || 'blank') });
+    };
+    if (d.name !== undefined) { if (!clean(d.name)) throw new Error('Enter the name.'); set('name', 'Name', clean(d.name).slice(0, 80)); }
+    if (d.mobile !== undefined) {
+      const m = last10(d.mobile);
+      if (m.length !== 10) throw new Error('Enter the 10-digit mobile number.');
+      if (all.list.some(function (x) { return x.mobile === m && x.row !== u.row; })) throw new Error('This mobile number belongs to someone else in the Team Directory.');
+      set('mobile', 'Mobile', m);
+    }
+    if (d.designation !== undefined) set('designation', 'Designation', clean(d.designation).slice(0, 60));
+    if (d.team !== undefined) set('team', 'Team', clean(d.team).slice(0, 40));
+    changes.forEach(function (c) { setCell(all.sh, u.row, c.col, c.value); });
+    if (changes.length) accessLog_(by, u, changes.map(function (c) { return c.text; }).join('; '));
+    return { person: personOut_(readUsers().list.filter(function (x) { return x.row === u.row; })[0]), changed: changes.map(function (c) { return c.text; }) };
+  } finally {
+    try { lock.releaseLock(); } catch (_) {}
+  }
+}
+
+/**
+ * A founder gives a person a temporary 4-digit PIN (forgotten PIN, or a locked number). The person is logged out
+ * everywhere, logs in with it once and must then choose their own PIN. The PIN itself is never written to the log.
+ */
+function resetPin(d) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const all = readUsers();
+    const by = founderOnly_(all.list, d.byId), u = oneUser_(all, d.id), pin = tempPin_(d.pin);
+    setCell(all.sh, u.row, all.col.pin, pin);
+    setCell(all.sh, u.row, all.col.salt, '');
+    setCell(all.sh, u.row, all.col.must, true);
+    setCell(all.sh, u.row, all.col.fails, 0);
+    setCell(all.sh, u.row, all.col.locked, '');
+    accessLog_(by, u, 'Temporary PIN given');
+    return { person: personOut_(u) };
+  } finally {
+    try { lock.releaseLock(); } catch (_) {}
+  }
+}
+
+// ------------------------------------------------------------------ the move to the ERP server
+
+function erpMoved_() { return PropertiesService.getScriptProperties().getProperty('ERP_MASTER') === '1'; }
+
+/** After the move: the question goes to the ERP server as it came, and its answer goes back as it is. */
+function erpForward_(text) {
+  const url = PropertiesService.getScriptProperties().getProperty('ERP_URL');
+  let body = '';
+  for (let attempt = 0; attempt < 2 && !body; attempt++) {
+    try {
+      body = UrlFetchApp.fetch(url, { method: 'post', contentType: 'text/plain', payload: text, muteHttpExceptions: true, followRedirects: true }).getContentText();
+      JSON.parse(body);
+    } catch (e) { body = ''; Utilities.sleep(700); }
+  }
+  if (!body) return out({ ok: false, error: 'Login service did not answer. Try again in a minute.' });
+  return ContentService.createTextOutput(body).setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * What the ERP server may ask (it comes through the Expense office script, which holds this script's key):
+ *  erpState   – has the move happened, and how far the copy back into this sheet has got
+ *  erpExport  – exact copy of every tab, with the two keys the server needs to keep every PIN and login valid
+ *  erpCutover – on: this script passes every login question to the server; off: it answers from this sheet again
+ *  erpMirror  – after the move: the server's changes written into this sheet, in order, never twice
+ */
+function erpBridge_(d) {
+  const props = PropertiesService.getScriptProperties();
+  const book = SpreadsheetApp.getActiveSpreadsheet();
+  if (d.kind === 'erpState') return { master: erpMoved_(), mirrorSeq: Number(props.getProperty('ERP_MIRROR_SEQ') || 0) };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    if (d.kind === 'erpExport') {
+      return { at: Date.now(), secret: secret(), authKey: serverKey(),
+        // worked out here with the real key: the server must get the same answers before it may take over
+        check: { pin: hashPin('4826', 'c0ffee1234567890'), sig: sign({ id: 'CHECK', pin: '#check' }, 'expense', 1900000000),
+          digest: b64(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'expense|token')) },
+        sheets: book.getSheets().map(function (sh) {
+          const nr = sh.getLastRow(), nc = sh.getLastColumn();
+          const vals = nr && nc ? sh.getRange(1, 1, nr, nc).getValues() : [];
+          return { name: sh.getName(), rows: vals.map(function (r) { return r.map(function (v) { return v instanceof Date ? { d: v.getTime() } : v; }); }) };
+        }) };
+    }
+    if (d.kind === 'erpCutover') {
+      if (d.on) {
+        if (!/^https:\/\/erp\.avipsolar\.in\//.test(String(d.url || ''))) throw new Error('The server address is missing.');
+        props.setProperty('ERP_URL', String(d.url)); props.setProperty('ERP_MASTER', '1');
+        if (d.resetMirror) props.setProperty('ERP_MIRROR_SEQ', '0');
+      } else props.deleteProperty('ERP_MASTER');
+      return { master: !!d.on };
+    }
+    if (d.kind === 'erpMirror') {
+      let last = Number(props.getProperty('ERP_MIRROR_SEQ') || 0), done = 0;
+      (d.batches || []).forEach(function (b) {
+        if (!(b.seq > last)) return; // sent twice: already written
+        (b.ops || []).forEach(function (op) { erpMirrorOp_(book, op); });
+        last = b.seq; done++;
+        props.setProperty('ERP_MIRROR_SEQ', String(last));
+      });
+      SpreadsheetApp.flush();
+      return { mirrorSeq: last, applied: done };
+    }
+  } finally {
+    try { lock.releaseLock(); } catch (_) {}
+  }
+  throw new Error('unknown kind');
+}
+
+/** One change from the server: { s: tab, del: row } or { s: tab, set: [[row, col, value], …] }. */
+function erpMirrorOp_(book, op) {
+  const sh = book.getSheetByName(op.s) || book.insertSheet(op.s);
+  if (op.del) { if (op.del <= sh.getMaxRows()) sh.deleteRow(op.del); return; }
+  // text that looks like a number (a PIN code, a salt made only of digits) is written as text, or the sheet would turn it into a number
+  const val = function (v) { return v && typeof v === 'object' && 'd' in v ? new Date(v.d) : (typeof v === 'string' && /^[+-]?\d[\d.,eE+-]*$/.test(v) ? "'" + v : v); };
+  const cells = (op.set || []).slice().sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+  let i = 0;
+  while (i < cells.length) {
+    let j = i; // cells side by side in one row are written together
+    while (j + 1 < cells.length && cells[j + 1][0] === cells[i][0] && cells[j + 1][1] === cells[j][1] + 1) j++;
+    const r = cells[i][0], c = cells[i][1], n = j - i + 1;
+    if (r > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), r - sh.getMaxRows() + 200);
+    if (c + n - 1 > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), c + n - 1 - sh.getMaxColumns());
+    sh.getRange(r, c, 1, n).setValues([cells.slice(i, j + 1).map(function (x) { return val(x[2]); })]);
+    i = j + 1;
   }
 }
