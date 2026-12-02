@@ -1147,6 +1147,40 @@ function decideCheck_(u, claimId) {
   return { found: true, status: status, can: status === ST.PENDING && why === '', why: why, dupOf: dup };
 }
 
+/**
+ * The dashboard's Settings page: op 'get' reads the two office settings, op 'set' (founders only) changes them.
+ * They live in the "Settings" tab as before: the row whose name mentions fuel, and the one that mentions the approval limit.
+ */
+function webSettings_(u, op, d) {
+  const cache = CacheService.getScriptCache();
+  cache.remove('settings');
+  if (op !== 'set') return settings();
+  if (!isAdmin(u)) throw new Error('Only a founder can change the settings.');
+  const want = {};
+  const fuel = Number(d.fuelRate), lim = Number(d.approvalLimit);
+  if (d.fuelRate !== undefined && d.fuelRate !== '') { if (!(fuel > 0 && fuel <= 50)) throw new Error('Fuel rate must be between ₹0.5 and ₹50 per km.'); want.fuel = fuel; }
+  if (d.approvalLimit !== undefined && d.approvalLimit !== '') { if (!(lim >= 100 && lim <= 1000000)) throw new Error('Approval limit must be between ₹100 and ₹10,00,000.'); want.limit = Math.round(lim); }
+  const before = settings();
+  cache.remove('settings');
+  let sh = book().getSheetByName(SETTINGS);
+  if (!sh) { sh = book().insertSheet(SETTINGS); sh.appendRow(['Setting', 'Value']); }
+  const n = sh.getLastRow() - 1;
+  const names = n > 0 ? sh.getRange(2, 1, n, 1).getValues().map(function (r) { return clean(r[0]).toLowerCase(); }) : [];
+  const put = function (isIt, label, v) {
+    const i = names.findIndex(isIt);
+    if (i >= 0) sh.getRange(i + 2, 2).setValue(v); else sh.appendRow([label, v]);
+  };
+  const isFuel = function (k) { return k.indexOf('fuel') >= 0 || k.indexOf('petrol') >= 0; };
+  const changed = [];
+  if (want.fuel !== undefined && want.fuel !== before.fuelRate) { put(isFuel, 'Fuel rate per km (₹)', want.fuel); changed.push('Fuel rate ₹' + before.fuelRate + ' → ₹' + want.fuel + ' per km'); }
+  if (want.limit !== undefined && want.limit !== before.approvalLimit) {
+    put(function (k) { return !isFuel(k) && (k.indexOf('approval') >= 0 || k.indexOf('limit') >= 0); }, 'Manager approval limit (₹)', want.limit);
+    changed.push('Approval limit ₹' + before.approvalLimit + ' → ₹' + want.limit);
+  }
+  cache.remove('settings');
+  return Object.assign({ changed: changed }, settings());
+}
+
 /** The dashboard's way in (the ERP server calls it for a logged-in person): op 'check' or 'decide'. */
 function webClaim_(u, op, d) {
   BIKE_RUNS = null; DUP_INDEX = null; SPLIT_INDEX = null; ROLE_BY_ID_ = null;
