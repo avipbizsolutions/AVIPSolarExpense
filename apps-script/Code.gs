@@ -1127,8 +1127,36 @@ function teamClaims(d) {
   return { claims: sortNewest(list).slice(0, 500) };
 }
 
-function decide(d) {
-  const u = me(d);
+function decide(d) { return decideAs_(me(d), d); }
+
+/**
+ * For the web dashboard: may this person decide this claim, and if not, why.
+ * The same checks as decideAs_ makes, without changing anything.
+ */
+function decideCheck_(u, claimId) {
+  const c = rows(LOG).filter(function (r) { return clean(r['Claim ID']) === clean(claimId); })[0];
+  if (!c) return { found: false };
+  const lim = settings().approvalLimit;
+  const status = clean(c['Status']) || ST.PENDING;
+  let why = '';
+  if (!canApprove(u)) why = 'Only approvers can approve claims.';
+  else if (status !== ST.PENDING) why = '';
+  else if (owns(u, c)) why = 'This is your own claim: another approver decides it.';
+  else if (!canDecide(u, c, lim)) why = 'Only Atul or Rahul can decide this claim: ' + adminReason(c, lim) + '.';
+  let dup = []; try { dup = dupOf_(c); } catch (_) {}
+  return { found: true, status: status, can: status === ST.PENDING && why === '', why: why, dupOf: dup };
+}
+
+/** The dashboard's way in (the ERP server calls it for a logged-in person): op 'check' or 'decide'. */
+function webClaim_(u, op, d) {
+  BIKE_RUNS = null; DUP_INDEX = null; SPLIT_INDEX = null; ROLE_BY_ID_ = null;
+  if (op === 'check') return decideCheck_(u, d.claimId);
+  if (op === 'decide') return decideAs_(u, { claimId: d.claimId, approve: d.action === 'approve', action: d.action === 'correct' ? 'correct' : '', note: d.note });
+  throw new Error('unknown');
+}
+
+/** The approval itself, for a person already identified (the app's login, or the dashboard's). */
+function decideAs_(u, d) {
   if (!canApprove(u)) throw new Error('Only approvers can approve claims.');
   // three answers: approve, reject, or send back to the person for correction
   const correct = clean(d.action) === 'correct';
