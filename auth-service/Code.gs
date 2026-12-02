@@ -332,7 +332,10 @@ const ROLE_CHOICES = {
   sales: ['Sales Executive', 'Manager', 'Founder', 'Franchisee', 'Backend Team'],
   installation: ['Sales', 'Manager', 'Dispatch', 'Installation'],
   expense: ['Member', 'Approver', 'Accounts', 'Admin'],
+  circle: ['Founder', 'Sales Manager', 'Sales Executive', 'Accountant', 'Dispatch'],
 };
+// Apps whose role column exists in the Users tab (Solar Circle Role is optional in older sheets).
+function roleApps_(all) { return Object.keys(ROLE_CHOICES).filter(function (app) { return !all.col || all.col[app] === undefined || all.col[app] >= 0; }); }
 
 /** The person asking must be an active founder: Sales App Role "Founder" or Expense App Role "Admin". */
 function founderOnly_(list, byId) {
@@ -353,7 +356,7 @@ function roleChoices_(list) {
 
 function personOut_(u) {
   return { id: u.id, name: u.name, mobile: u.mobile, designation: u.designation, team: u.team, active: u.active,
-    roles: { sales: u.roles.sales, installation: u.roles.installation, expense: u.roles.expense } };
+    roles: { sales: u.roles.sales, installation: u.roles.installation, expense: u.roles.expense, circle: u.roles.circle || '' } };
 }
 
 /** Everyone in the Users tab (disabled people and people without any app too), for the founders' Users page. No PINs. */
@@ -380,7 +383,7 @@ function setAccess(d) {
     const choices = roleChoices_(all.list);
     const changes = [];
     const roles = d.roles || {};
-    Object.keys(ROLE_CHOICES).forEach(function (app) {
+    roleApps_(all).forEach(function (app) {
       if (roles[app] === undefined || roles[app] === null) return;
       const want = clean(roles[app]);
       if (want === u.roles[app]) return;
@@ -430,7 +433,7 @@ function addUser(d) {
     if (mobile.length !== 10) throw new Error('Enter the 10-digit mobile number.');
     if (all.list.some(function (x) { return x.mobile === mobile; })) throw new Error('This mobile number is already in the Team Directory.');
     const choices = roleChoices_(all.list), roles = d.roles || {};
-    Object.keys(ROLE_CHOICES).forEach(function (app) {
+    roleApps_(all).forEach(function (app) {
       const want = clean(roles[app]);
       if (want !== '' && choices[app].indexOf(want) < 0) throw new Error('"' + want + '" is not a role of ' + APP_NAME[app] + '.');
     });
@@ -443,10 +446,10 @@ function addUser(d) {
     put(all.col.id, id); put(all.col.name, name); put(all.col.mobile, mobile);
     put(all.col.designation, clean(d.designation).slice(0, 60)); put(all.col.team, clean(d.team).slice(0, 40));
     put(all.col.status, 'Active'); put(all.col.pin, pin); put(all.col.salt, ''); put(all.col.must, true); put(all.col.fails, 0);
-    Object.keys(ROLE_CHOICES).forEach(function (app) { put(all.col[app], clean(roles[app])); });
+    roleApps_(all).forEach(function (app) { put(all.col[app], clean(roles[app])); });
     put(headers.indexOf('Added On'), new Date());
     all.sh.appendRow(row);
-    accessLog_(by, { name: name, id: id }, 'Added. ' + Object.keys(ROLE_CHOICES).map(function (app) { return APP_ROLE_COLUMN[app] + ': ' + (clean(roles[app]) || 'none'); }).join('; '));
+    accessLog_(by, { name: name, id: id }, 'Added. ' + roleApps_(all).map(function (app) { return APP_ROLE_COLUMN[app] + ': ' + (clean(roles[app]) || 'none'); }).join('; '));
     const after = readUsers().list.filter(function (x) { return x.id === id; })[0];
     return { person: personOut_(after) };
   } finally {
