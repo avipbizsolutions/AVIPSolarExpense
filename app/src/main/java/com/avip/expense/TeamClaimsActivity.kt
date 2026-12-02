@@ -66,14 +66,15 @@ class TeamClaimsActivity : AppCompatActivity() {
             when (mode) {
                 MODE_APPROVE -> it.status == Status.PENDING && it.memberId != me?.id && me?.canDecide(it, Settings.approvalLimit(this)) == true && it.id !in waitingRefs
                 MODE_PAY -> it.status == Status.APPROVED && it.paidBy == "Self" && it.id !in waitingRefs
-                else -> true
+                else -> status.isBlank() || it.status == status
             }
         }
     }
 
     private fun load(soft: Boolean = false) {
         if (loading) { swipe?.isRefreshing = false; return }
-        if (claims.isEmpty()) claims = fromCache()
+        // coming back from a claim that was just decided: the list shows it at once, from what the phone holds
+        if (claims.isEmpty() || soft) { claims = fromCache(); selected.retainAll(claims.map { it.id }.toSet()) }
         if (soft && Store.fetchedRecently("teamclaims")) { render(); return }
         loading = true
         render()
@@ -186,7 +187,7 @@ class TeamClaimsActivity : AppCompatActivity() {
         confirm(tr("Approve करें?", "Approve?"), tr("${ids.size} claim · कुल ${Fmt.rupees(sum)}", "${ids.size} claims · total ${Fmt.rupees(sum)}")) {
             sendOrQueue(tr("Approve हो रहा है…", "Approving…"), "decide", JSONObject().put("claimIds", JSONArray(ids)).put("approve", true),
                 "Approve · ${ids.size} claim · ${Fmt.rupees(sum)}", ids) { r ->
-                skippedOr(r) { if (!r.optBoolean("queued")) toast(tr("${r.optInt("done")} claim approve हो गए", "${r.optInt("done")} claim approved")); selected.clear(); if (r.optBoolean("queued")) render() else load() }
+                skippedOr(r) { if (!r.optBoolean("queued")) toast(tr("${r.optInt("done")} claim approve हो गए", "${r.optInt("done")} claim approved")); selected.clear(); claims = fromCache(); if (r.optBoolean("queued")) render() else load() }
             }
         }
     }
@@ -194,6 +195,6 @@ class TeamClaimsActivity : AppCompatActivity() {
     private fun paySelected() {
         if (selected.isEmpty()) { toast(tr("पहले claims चुनें (☐ पर tap करें)", "Select claims first (tap ☐)")); return }
         val ids = selected.toList()
-        payDialog(ids, claims.filter { it.id in selected }.sumOf { it.amount }) { selected.clear(); load() }
+        payDialog(ids, claims.filter { it.id in selected }.sumOf { it.amount }) { selected.clear(); claims = fromCache(); load() }
     }
 }

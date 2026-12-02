@@ -163,6 +163,28 @@ object Store {
 
     fun clear(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
 
+    /**
+     * An approver's or accounts' answer was accepted by the office: the lists kept on the phone show it at once,
+     * without waiting for the next download (which then confirms it).
+     */
+    fun claimsDecided(c: Context, ids: Collection<String>, status: String, by: String, note: String = "") {
+        if (ids.isEmpty()) return
+        val want = ids.toSet()
+        for (key in listOf("team", "mine")) {
+            val o = load(c, key) ?: continue
+            val arr = o.optJSONArray("claims") ?: continue
+            var changed = false
+            for (i in 0 until arr.length()) {
+                val x = arr.optJSONObject(i) ?: continue
+                if (x.optString("id") !in want) continue
+                x.put("status", status)
+                if (status != Status.REIMBURSED) { x.put("approvedBy", by); if (note.isNotBlank()) x.put("remarks", note) }
+                changed = true
+            }
+            if (changed) save(c, key, o)
+        }
+    }
+
     // Remember when a key was last fetched from the server, so returning to a screen
     // can show cached data instantly instead of re-fetching and rebuilding every time.
     private val lastFetch = java.util.concurrent.ConcurrentHashMap<String, Long>()

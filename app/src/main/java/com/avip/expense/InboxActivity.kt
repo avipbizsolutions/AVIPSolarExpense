@@ -87,8 +87,10 @@ class InboxActivity : AppCompatActivity() {
 
     private fun loadClaims(soft: Boolean = false) {
         if (loadingClaims) { swipe?.isRefreshing = false; return }
-        if (claims.isEmpty()) claims = claimsFromCache()
-        if (blocked.isEmpty()) blocked = blockedFromCache()
+        // coming back from a claim that was just decided: the list shows it at once, from what the phone holds
+        if (claims.isEmpty() || soft) claims = claimsFromCache()
+        if (blocked.isEmpty() || soft) blocked = blockedFromCache()
+        selected.retainAll(claims.map { it.id }.toSet())
         if (soft && Store.fetchedRecently("inbox_claims")) { render(); return }
         loadingClaims = true
         render()
@@ -217,7 +219,7 @@ class InboxActivity : AppCompatActivity() {
                             addView(text("${list.size} claim · " + Fmt.rupees(sum), 13f, Ui.MUTED))
                         }, lp(0, WRAP, 1f).margins(context, r = 8))
                         addView(pillButton(tr("सब Pay · ", "Pay all · ") + Fmt.rupees(sum), Ui.GREEN, heightDp = 42) {
-                            payDialog(list.map { it.id }, sum, name) { selected.clear(); loadClaims() }
+                            payDialog(list.map { it.id }, sum, name) { selected.clear(); claims = claimsFromCache(); loadClaims() }
                         })
                     })
                 }, lp().margins(this, t = 6, b = 8))
@@ -289,13 +291,13 @@ class InboxActivity : AppCompatActivity() {
         confirm(tr("Approve करें?", "Approve?"), tr("${ids.size} claim · कुल ${Fmt.rupees(sum)}", "${ids.size} claims · total ${Fmt.rupees(sum)}")) {
             sendOrQueue(tr("Approve हो रहा है…", "Approving…"), "decide", JSONObject().put("claimIds", JSONArray(ids)).put("approve", true),
                 "Approve · ${ids.size} claim · ${Fmt.rupees(sum)}", ids) { r ->
-                skippedOr(r) { if (!r.optBoolean("queued")) toast(tr("${r.optInt("done")} claim approve हो गए", "${r.optInt("done")} claim approved")); selected.clear(); if (r.optBoolean("queued")) render() else loadClaims() }
+                skippedOr(r) { if (!r.optBoolean("queued")) toast(tr("${r.optInt("done")} claim approve हो गए", "${r.optInt("done")} claim approved")); selected.clear(); claims = claimsFromCache(); blocked = blockedFromCache(); if (r.optBoolean("queued")) render() else loadClaims() }
             }
         }
     }
 
     private fun payClaims() {
         if (selected.isEmpty()) { toast(tr("पहले claims चुनें (☐ पर tap करें)", "Select claims first (tap ☐)")); return }
-        payDialog(selected.toList(), claims.filter { it.id in selected }.sumOf { it.amount }) { selected.clear(); loadClaims() }
+        payDialog(selected.toList(), claims.filter { it.id in selected }.sumOf { it.amount }) { selected.clear(); claims = claimsFromCache(); loadClaims() }
     }
 }

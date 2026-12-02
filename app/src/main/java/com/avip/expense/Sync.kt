@@ -119,5 +119,20 @@ fun AppCompatActivity.sendOrQueue(message: String, kind: String, body: JSONObjec
             done(JSONObject().put("queued", true).put("done", refs.size.coerceAtLeast(1)))
             true
         } else false
-    }) { done(it) }
+    }) { r ->
+        // accepted in full: the phone's own lists show the new status at once (a partly skipped batch waits for the fresh list)
+        val skipped = r.optJSONArray("skipped")
+        if (refs.isNotEmpty() && (skipped == null || skipped.length() == 0) && r.optInt("done", refs.size) > 0) runCatching {
+            val me = Session.user(this)?.name ?: ""
+            when (kind) {
+                "decide" -> Store.claimsDecided(this, refs, if (body.optString("action") == "correct") Status.CORRECTION else if (body.optBoolean("approve")) Status.APPROVED else Status.REJECTED, me, body.optString("note"))
+                "markPaid" -> Store.claimsDecided(this, refs, Status.REIMBURSED, me)
+            }
+            // the count on the home screen's tile drops at once too
+            val key = if (kind == "decide") "toApprove" else if (kind == "markPaid") "toPay" else ""
+            val boot = Store.load(this, "boot"); val counts = boot?.optJSONObject("counts")
+            if (key.isNotBlank() && boot != null && counts != null) { counts.put(key, (counts.optInt(key) - refs.size).coerceAtLeast(0)); Store.save(this, "boot", boot) }
+        }
+        done(r)
+    }
 }
