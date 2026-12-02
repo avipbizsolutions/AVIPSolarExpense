@@ -129,7 +129,7 @@ class ClaimFormActivity : AppCompatActivity() {
         journey = if (jx != null && jx != "new") Journeys.get(this, jx) else null
         val fx = intent.getStringExtra(EXTRA_FIX)
         if (fx != null) {
-            fixClaim = Claim.list(Store.load(this, "mine")?.optJSONArray("claims")).firstOrNull { it.id == fx && it.status == Status.REJECTED }
+            fixClaim = Claim.list(Store.load(this, "mine")?.optJSONArray("claims")).firstOrNull { it.id == fx && (it.status == Status.REJECTED || it.status == Status.CORRECTION) }
             if (fixClaim == null) { finish(); return }
         }
         claimId = fixClaim?.id ?: journey?.optString("id")?.takeIf { it.isNotBlank() } ?: newClaimId()
@@ -184,7 +184,7 @@ class ClaimFormActivity : AppCompatActivity() {
             draw()
             body.addView(box, lp().margins(this, b = 10))
         }
-        else if (fixClaim != null) body.addView(note(tr("Reject का कारण: ", "Reason for rejection: ") + fixClaim!!.remarks.ifBlank { "—" } +
+        else if (fixClaim != null) body.addView(note((if (fixClaim!!.status == Status.CORRECTION) tr("क्या ठीक करना है: ", "What to correct: ") else tr("Reject का कारण: ", "Reason for rejection: ")) + fixClaim!!.remarks.ifBlank { "—" } +
             tr("\nजो गलत था उसे ठीक करें और फिर से भेजें। पुरानी photos लगी रहेंगी।", "\nCorrect what was wrong and send it again. The photos already sent stay attached."), Ui.DANGER_LIGHT, Ui.DANGER), lp().margins(this, b = 10))
         else if (journeyMode) body.addView(note(tr("अब आखिर के odometer की photo लें, reading भरें और Claim भेजें।", "Now take the end odometer photo, enter the reading and send the claim."), Ui.BRAND_LIGHT, Ui.BRAND_DARK), lp().margins(this, b = 10))
         val topViews = mutableListOf<View>()

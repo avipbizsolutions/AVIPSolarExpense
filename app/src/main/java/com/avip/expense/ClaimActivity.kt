@@ -68,6 +68,7 @@ class ClaimActivity : AppCompatActivity() {
             body.addView(note(if (err.isNotBlank()) tr("Office ने यह claim नहीं लिया: $err", "The office did not accept this claim: $err") else tr("यह claim अभी इस phone में है। Internet आते ही अपने आप चला जाएगा।", "This claim is still on this phone. It will be sent automatically when the internet is back."),
                 if (err.isNotBlank()) Ui.DANGER_LIGHT else Ui.SUN_LIGHT, if (err.isNotBlank()) Ui.DANGER else Ui.SUN_TEXT))
         }
+        if (c.status == Status.CORRECTION) body.addView(note(tr("सुधार के लिए वापस भेजा गया: ", "Sent back for correction: ") + c.remarks.ifBlank { "—" } + "\n" + c.approvedBy + " · " + Fmt.date(c.approvedOn), 0xFFFFE8D6.toInt(), 0xFFB45309.toInt()))
         if (c.status == Status.REJECTED) body.addView(note(tr("Reject का कारण: ", "Reason for rejection: ") + c.remarks.ifBlank { "—" } + "\n" + c.approvedBy + " · " + Fmt.date(c.approvedOn), Ui.DANGER_LIGHT, Ui.DANGER))
 
         if (u.seesTeam && c.dupOf.isNotEmpty()) body.addView(note(tr("⚠ दोबारा claim तो नहीं? इसी व्यक्ति का ऐसा ही claim और है: ", "⚠ Possible double claim. This person has a similar claim: ") + c.dupOf.joinToString(", ") +
@@ -137,9 +138,9 @@ class ClaimActivity : AppCompatActivity() {
         })
 
         if (c.approvedBy.isNotBlank() || c.status == Status.REIMBURSED) body.addView(section(tr("Approval और Payment", "Approval and payment")) {
-            if (c.approvedBy.isNotBlank()) addView(kv(if (c.status == Status.REJECTED) tr("Reject किया", "Rejected by") else tr("Approve किया", "Approved by"), c.approvedBy))
+            if (c.approvedBy.isNotBlank()) addView(kv(if (c.status == Status.REJECTED) tr("Reject किया", "Rejected by") else if (c.status == Status.CORRECTION) tr("वापस भेजा", "Sent back by") else tr("Approve किया", "Approved by"), c.approvedBy))
             if (full && c.approvedOn.isNotBlank()) addView(kv(tr("कब", "When"), c.approvedOn))
-            if (c.remarks.isNotBlank() && c.status != Status.REJECTED) addView(kv(tr("टिप्पणी", "Note"), c.remarks))
+            if (c.remarks.isNotBlank() && c.status != Status.REJECTED && c.status != Status.CORRECTION) addView(kv(tr("टिप्पणी", "Note"), c.remarks))
             if (c.status == Status.REIMBURSED) {
                 addView(kv(tr("Payment की तारीख", "Paid on"), Fmt.date(c.reimbursedOn), bold = true))
                 if (full) addView(kv(tr("Payment कैसे", "Paid via"), c.reimbursedVia))
@@ -206,6 +207,7 @@ class ClaimActivity : AppCompatActivity() {
                     else tr("Manager का claim — सिर्फ Atul या Rahul approve कर सकते हैं।", "Claim of a manager: only Atul or Rahul can approve it."), Ui.SUN_LIGHT, Ui.SUN_TEXT), lp())
             }
             c.status == Status.PENDING && u.canApprove && !mine -> {
+                actions.addView(pillButton(tr("सुधार के लिए वापस भेजें", "Send for correction"), 0xFFFFE8D6.toInt(), 0xFFB45309.toInt(), iconRes = R.drawable.ic_edit) { sendBack() }, lp().margins(this, b = 8))
                 actions.addView(horizontal {
                     addView(pillButton(tr("Reject करें", "Reject"), Ui.DANGER_LIGHT, Ui.DANGER) { reject() }, lp(0, WRAP, 1f).margins(context, r = 8))
                     addView(pillButton(tr("Approve करें", "Approve"), Ui.GREEN, iconRes = R.drawable.ic_check) { approve() }, lp(0, WRAP, 1.4f))
@@ -216,10 +218,18 @@ class ClaimActivity : AppCompatActivity() {
                     payDialog(listOf(c.id), c.amount) { finish() }
                 }, lp())
             }
-            c.status == Status.REJECTED && mine -> {
+            (c.status == Status.REJECTED || c.status == Status.CORRECTION) && mine -> {
                 actions.addView(pillButton(tr("ठीक करके फिर भेजें", "Fix and resend"), Ui.SUN, Ui.TEXT, iconRes = R.drawable.ic_edit) {
                     startActivity(android.content.Intent(this@ClaimActivity, ClaimFormActivity::class.java).putExtra(ClaimFormActivity.EXTRA_FIX, c.id))
                     finish()
+                }, lp())
+                if (c.status == Status.CORRECTION) actions.addView(text(tr("यह claim हटाएँ", "Delete this claim"), 14f, Ui.DANGER, bold = true) {
+                    gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(6))
+                    setOnClickListener {
+                        confirm(tr("Claim हटाएँ?", "Delete claim?"), tr("ठीक करने की जगह यह claim हटा दें? यह वापस नहीं आएगा।", "Delete this claim instead of correcting it? This cannot be undone.")) {
+                            busy(tr("हटाया जा रहा है…", "Deleting…"), { Api.call(this@ClaimActivity, "deleteClaim", JSONObject().put("claimId", c.id)) }) { toast(tr("Claim हटा दिया", "Claim deleted")); finish() }
+                        }
+                    }
                 }, lp())
             }
             c.status == Status.PENDING && mine -> {
@@ -248,6 +258,15 @@ class ClaimActivity : AppCompatActivity() {
             sendOrQueue(tr("Reject हो रहा है…", "Rejecting…"), "decide", JSONObject().put("claimId", claim.id).put("approve", false).put("note", note),
                 "Reject · " + claim.member + " · " + Fmt.rupees(claim.amount), listOf(claim.id)) { r ->
                 skippedOr(r) { if (!r.optBoolean("queued")) toast(tr("Reject हो गया", "Rejected")); finish() }
+            }
+        }
+    }
+
+    private fun sendBack() {
+        askText(tr("क्या ठीक करना है?", "What should be corrected?"), tr("जैसे: Bill की photo साफ नहीं है, दोबारा लें", "e.g. Bill photo is blurred, take it again")) { note ->
+            sendOrQueue(tr("वापस भेजा जा रहा है…", "Sending back…"), "decide", JSONObject().put("claimId", claim.id).put("approve", false).put("action", "correct").put("note", note),
+                "Send for correction · " + claim.member + " · " + Fmt.rupees(claim.amount), listOf(claim.id)) { r ->
+                skippedOr(r) { if (!r.optBoolean("queued")) toast(tr("सुधार के लिए वापस भेज दिया", "Sent back for correction")); finish() }
             }
         }
     }

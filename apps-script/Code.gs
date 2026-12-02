@@ -38,7 +38,8 @@ const REQ_HEADERS = ['Request ID', 'Requested On', 'Team Member', 'Employee ID',
   'Pay Via', 'Status', 'Approved By', 'Approved On', 'Remarks', 'Paid On', 'Paid By', 'Payment Reference', 'Advance ID'];
 const PAY_VIA = ['Cash', 'UPI', 'Bank Transfer'];
 const PAID_BY = ['Self', 'Advance', 'Company'];
-const ST = { PENDING: 'Pending', APPROVED: 'Approved', REJECTED: 'Rejected', REIMBURSED: 'Reimbursed' };
+// CORRECTION: an approver sent the claim back; its owner corrects it and sends it again (it is not rejected)
+const ST = { PENDING: 'Pending', APPROVED: 'Approved', REJECTED: 'Rejected', REIMBURSED: 'Reimbursed', CORRECTION: 'Correction' };
 const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
 const SETTINGS = 'Settings';
 const DEFAULT_FUEL_RATE = 3.5;     // ₹ per km, bike
@@ -837,7 +838,7 @@ function submitClaim(d) {
     const existing = rows(LOG).filter(function (r) { return clean(r['Claim ID']) === id; })[0];
     if (existing) {
       if (!owns(u, existing)) throw new Error('Claim number already used.');
-      if (fixing && clean(existing['Status']) === ST.REJECTED) {
+      if (fixing && [ST.REJECTED, ST.CORRECTION].indexOf(clean(existing['Status'])) >= 0) {
         return { claim: resendClaim_(u, d, existing, {
           fuel: fuel, companyBike: companyBike, bikeNo: bikeNo, amount: amount, km: km, rate: rate, odoStart: odoStart, odoEnd: odoEnd,
           startStamp: startStamp, endStamp: endStamp, paidBy: paidBy, description: description, hasBill: hasBill }), resent: true };
@@ -982,7 +983,8 @@ function resendClaim_(u, d, ex, v) {
   set['Status'] = ST.PENDING;
   set['Approved By'] = '';
   set['Approved On'] = '';
-  set['Remarks'] = clean('Corrected and sent again' + (why ? ' · earlier rejected: ' + why.replace(/^Corrected and sent again · earlier rejected: /, '') : ''), 300);
+  const back = clean(ex['Status']) === ST.CORRECTION ? 'sent back' : 'rejected';
+  set['Remarks'] = clean('Corrected and sent again' + (why ? ' · earlier ' + back + ': ' + why.replace(/^Corrected and sent again · earlier (rejected|sent back): /, '') : ''), 300);
   set['Submitted On'] = now();
   setFields(LOG, ex._row, set);
   SpreadsheetApp.flush();
@@ -1101,7 +1103,7 @@ function deleteClaim(d) {
   try {
     const c = findClaim(d.claimId);
     if (!owns(u, c)) throw new Error('This is not your claim.');
-    if ((clean(c['Status']) || ST.PENDING) !== ST.PENDING) throw new Error('Only a pending claim can be deleted.');
+    if ([ST.PENDING, ST.CORRECTION].indexOf(clean(c['Status']) || ST.PENDING) < 0) throw new Error('Only a pending claim can be deleted.');
     ['Bill Photo Link', 'Start Odometer Photo', 'End Odometer Photo'].forEach(function (k) {
       String(c[k] || '').split('\n').filter(String).forEach(function (url) {
         const fid = fileIdFromUrl(url);
@@ -1128,8 +1130,11 @@ function teamClaims(d) {
 function decide(d) {
   const u = me(d);
   if (!canApprove(u)) throw new Error('Only approvers can approve claims.');
-  const approve = d.approve === true;
+  // three answers: approve, reject, or send back to the person for correction
+  const correct = clean(d.action) === 'correct';
+  const approve = !correct && d.approve === true;
   const note = clean(d.note, 300);
+  if (correct && note.length < 3) throw new Error('Write what has to be corrected.');
   if (!approve && note.length < 3) throw new Error('Write why the claim is rejected.');
   const ids = Array.isArray(d.claimIds) ? d.claimIds : [d.claimId];
   const lock = LockService.getScriptLock();
@@ -1149,10 +1154,10 @@ function decide(d) {
       }
       if ((clean(c['Status']) || ST.PENDING) !== ST.PENDING) { skipped.push(id + ': already ' + clean(c['Status'])); return; }
       // approving keeps what is already written (e.g. "corrected and sent again · earlier rejected: …");
-      // a rejection's reason replaces it, because the phone shows it as the reason
+      // a rejection's reason (or what to correct) replaces it, because the phone shows it as the reason
       const before = clean(c['Remarks']);
       setFields(LOG, c._row, {
-        'Status': approve ? ST.APPROVED : ST.REJECTED,
+        'Status': approve ? ST.APPROVED : correct ? ST.CORRECTION : ST.REJECTED,
         'Approved By': u.name,
         'Approved On': now(),
         'Remarks': approve ? clean([before, note ? 'Approved: ' + note : ''].filter(String).join(' · '), 300) : note,

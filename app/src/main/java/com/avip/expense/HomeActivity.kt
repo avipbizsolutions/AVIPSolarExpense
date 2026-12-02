@@ -267,13 +267,17 @@ class HomeActivity : AppCompatActivity() {
             addView(text(tr("मेरे Claims", "My claims"), 18f, Ui.TEXT, bold = true), lp(0, WRAP, 1f))
             addView(text("${claims.size}", 13f, Ui.MUTED))
         }, lp().margins(this, t = 4, b = 8))
+        val toFix = claims.count { it.status == Status.CORRECTION }
+        if (toFix > 0) body.addView(note(tr("✎ $toFix claim सुधार के लिए वापस आया है — खोलकर ठीक करें और फिर भेजें", "✎ $toFix claim" + (if (toFix > 1) "s" else "") + " sent back for correction — open, correct and resend"), 0xFFFFE8D6.toInt(), 0xFFB45309.toInt()).apply {
+            setOnClickListener { filter = Status.CORRECTION; render() }
+        }, lp().margins(this, b = 8))
         if (claims.size > 3) {
             (searchBox.parent as? android.view.ViewGroup)?.removeView(searchBox)
             body.addView(searchBox, lp().margins(this, b = 8))
         }
-        body.addView(chips(listOf("All", Status.PENDING, Status.APPROVED, Status.REIMBURSED, Status.REJECTED).map { if (it == "All") tr("सभी", "All") else Status.label(it) },
+        body.addView(chips(listOf("All", Status.PENDING, Status.CORRECTION, Status.APPROVED, Status.REIMBURSED, Status.REJECTED).map { if (it == "All") tr("सभी", "All") else Status.label(it) },
             if (filter == "All") tr("सभी", "All") else Status.label(filter)) { pick ->
-            filter = listOf(Status.PENDING, Status.APPROVED, Status.REIMBURSED, Status.REJECTED).firstOrNull { Status.label(it) == pick } ?: "All"
+            filter = listOf(Status.PENDING, Status.CORRECTION, Status.APPROVED, Status.REIMBURSED, Status.REJECTED).firstOrNull { Status.label(it) == pick } ?: "All"
             renderClaimList()
         }, lp().margins(this, b = 8))
         if (claims.size > 3) {
@@ -538,8 +542,9 @@ fun android.content.Context.claimRow(c: Claim, showMember: Boolean, selected: Bo
         if (c.longJourney) add(tr("⚠ Journey ${journeyLength(c.journeyHours)} खुली रही", "⚠ Journey open ${journeyLength(c.journeyHours)}"))
         if (c.gpsStoppedAt.isNotBlank()) add(tr("⚠ GPS ${c.gpsStoppedAt} पर बंद", "⚠ GPS stopped at ${c.gpsStoppedAt}"))
         if (c.status == Status.REJECTED && c.remarks.isNotBlank()) add(tr("कारण: ", "Reason: ") + c.remarks)
+        if (c.status == Status.CORRECTION) add(tr("ठीक करके फिर भेजें: ", "Correct and resend: ") + c.remarks.ifBlank { "—" })
     }
-    if (extra.isNotEmpty()) addView(text(extra.joinToString(" · "), 12f, if (c.status == Status.REJECTED) Ui.DANGER else Ui.SUN_TEXT), lp().margins(context, t = 6))
+    if (extra.isNotEmpty()) addView(text(extra.joinToString(" · "), 12f, if (c.status == Status.REJECTED) Ui.DANGER else if (c.status == Status.CORRECTION) 0xFFB45309.toInt() else Ui.SUN_TEXT), lp().margins(context, t = 6))
     setOnClickListener { onClick() }
 }
 

@@ -275,9 +275,9 @@ class TeamActivity : AppCompatActivity() {
         val all = claimsCache
         val (lo, hi) = rangeBounds()
         // ---- status filter
-        body.addView(chips(listOf("All", Status.PENDING, Status.APPROVED, Status.REIMBURSED, Status.REJECTED).map { if (it == "All") tr("सभी", "All") else Status.label(it) },
+        body.addView(chips(listOf("All", Status.PENDING, Status.CORRECTION, Status.APPROVED, Status.REIMBURSED, Status.REJECTED).map { if (it == "All") tr("सभी", "All") else Status.label(it) },
             if (claimStatus.isBlank()) tr("सभी", "All") else Status.label(claimStatus)) { pick ->
-            claimStatus = listOf(Status.PENDING, Status.APPROVED, Status.REIMBURSED, Status.REJECTED).firstOrNull { Status.label(it) == pick } ?: ""
+            claimStatus = listOf(Status.PENDING, Status.CORRECTION, Status.APPROVED, Status.REIMBURSED, Status.REJECTED).firstOrNull { Status.label(it) == pick } ?: ""
             render()
         }, lp().margins(this, b = 10))
 

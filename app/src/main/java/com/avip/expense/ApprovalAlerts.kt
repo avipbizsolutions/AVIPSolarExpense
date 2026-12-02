@@ -114,7 +114,7 @@ object ApprovalAlerts {
         val old = try { JSONObject(prefs.getString(key, "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
         val now = JSONObject()
         val lines = mutableListOf<String>()
-        var approved = 0; var rejected = 0; var paid = 0
+        var approved = 0; var rejected = 0; var paid = 0; var fixes = 0
 
         for (o in items(r.optJSONArray("myClaims"))) {
             val id = "c:" + o.optString("id"); val st = o.optString("status")
@@ -125,6 +125,7 @@ object ApprovalAlerts {
             when (st) {
                 "Approved" -> { approved++; lines.add(tr("✓ Claim approved · ", "✓ Claim approved · ") + amt + (if (o.optString("by").isNotBlank()) " · " + o.optString("by") else "")) }
                 "Rejected" -> { rejected++; lines.add(tr("✕ Claim reject · ", "✕ Claim rejected · ") + amt + (if (o.optString("remarks").isNotBlank()) " · " + o.optString("remarks") else "")) }
+                "Correction" -> { fixes++; lines.add(tr("✎ Claim ठीक करके फिर भेजें · ", "✎ Claim sent back for correction · ") + amt + (if (o.optString("remarks").isNotBlank()) " · " + o.optString("remarks") else "")) }
                 "Reimbursed" -> { paid++; lines.add(tr("₹ Claim का पैसा मिला · ", "₹ Claim paid · ") + amt + (if (o.optString("via").isNotBlank()) " · " + o.optString("via") else "")) }
             }
         }
@@ -143,6 +144,7 @@ object ApprovalAlerts {
         if (lines.isEmpty()) return
         val parts = mutableListOf<String>()
         if (approved > 0) parts.add(tr("$approved approved", "$approved approved"))
+        if (fixes > 0) parts.add(tr("$fixes ठीक करना है", "$fixes to correct"))
         if (rejected > 0) parts.add(tr("$rejected reject", "$rejected rejected"))
         if (paid > 0) parts.add(tr("$paid का पैसा मिला", "$paid paid"))
         show(c, tr("आपके Claim / Advance: ", "Your claims / advances: ") + parts.joinToString(" · "), lines, "", id = MINE_ID)

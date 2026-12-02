@@ -21,6 +21,8 @@ object Status {
     const val APPROVED = "Approved"
     const val REJECTED = "Rejected"
     const val REIMBURSED = "Reimbursed"
+    /** Sent back by an approver: the owner corrects it and sends it again. */
+    const val CORRECTION = "Correction"
     /** Saved on the phone, not yet received by the office. */
     const val QUEUED = "Not sent"
 
@@ -28,6 +30,7 @@ object Status {
         PENDING -> tr("Approval बाकी", "Pending approval")
         APPROVED -> tr("Approve हुआ", "Approved")
         REJECTED -> tr("Reject हुआ", "Rejected")
+        CORRECTION -> tr("सुधार करें", "Needs correction")
         REIMBURSED -> tr("पैसा मिला", "Paid")
         QUEUED -> tr("भेजा जा रहा है…", "Sending…")
         else -> s
@@ -37,6 +40,7 @@ object Status {
         PENDING -> Ui.SUN_LIGHT to Ui.SUN_TEXT
         APPROVED -> 0xFFE3EEF8.toInt() to Ui.BLUE
         REJECTED -> Ui.DANGER_LIGHT to Ui.DANGER
+        CORRECTION -> 0xFFFFE8D6.toInt() to 0xFFB45309.toInt()
         REIMBURSED -> Ui.GREEN_LIGHT to Ui.GREEN
         else -> 0xFFECEFF3.toInt() to Ui.MUTED
     }

@@ -128,9 +128,9 @@ class TeamClaimsActivity : AppCompatActivity() {
         }
         val people = claims.map { it.member }.filter { it.isNotBlank() }.distinct().sorted()
         if (mode == MODE_ALL) {
-            body.addView(chips(listOf(Status.PENDING, Status.APPROVED, Status.REIMBURSED, Status.REJECTED).map { Status.label(it) },
+            body.addView(chips(listOf(Status.PENDING, Status.CORRECTION, Status.APPROVED, Status.REIMBURSED, Status.REJECTED).map { Status.label(it) },
                 if (status.isBlank()) "" else Status.label(status)) { pick ->
-                status = listOf(Status.PENDING, Status.APPROVED, Status.REIMBURSED, Status.REJECTED).firstOrNull { Status.label(it) == pick } ?: ""
+                status = listOf(Status.PENDING, Status.CORRECTION, Status.APPROVED, Status.REIMBURSED, Status.REJECTED).firstOrNull { Status.label(it) == pick } ?: ""
                 render()
             }, lp().margins(this, b = 8))
         }
