@@ -622,7 +622,31 @@ class ClaimFormActivity : AppCompatActivity() {
             confirm(tr("Bill photo नहीं है", "No bill photo"), tr("₹500 से ऊपर के claim में bill ज़रूरी है। बिना bill के claim reject हो सकता है। फिर भी भेजें?", "A bill is required for claims above ₹500. Without it the claim may be rejected. Send anyway?"), tr("भेजें", "Send")) { save(a) }
             return
         }
-        save(a)
+        checkBill(a)
+    }
+
+    /** What the phone read on the bill photo, sent with the claim: the bill's total when it differs from the typed amount, else 0. */
+    private var billRead = 0.0
+
+    /**
+     * One bill photo: its amount is read on the phone and set against what was typed. A clear difference is shown
+     * to the person before sending (they may still send it: the bill may list other items), and to the approver.
+     */
+    private fun checkBill(a: Double) {
+        billRead = 0.0
+        val p = photos.singleOrNull()
+        if (p == null) { save(a); return }
+        busy(tr("Bill की जाँच हो रही है…", "Checking the bill…"), { BillReader.read(p, a) }, onError = { save(a); true }) { r ->
+            if (r == null || r.found || r.total <= 0.0) { save(a); return@busy }
+            billRead = r.total
+            android.app.AlertDialog.Builder(this)
+                .setTitle(tr("Amount दोबारा देखें", "Check the amount"))
+                .setMessage(tr("Bill पर ${Fmt.rupees(r.total)} लिखा दिखता है, आपने ${Fmt.rupees(a)} भरा है।\n\nअगर गलती से भरा है तो ठीक करें। अगर आपका amount सही है तो भेज दें — approver को दोनों amount दिखेंगे।",
+                    "The bill seems to say ${Fmt.rupees(r.total)}, and you entered ${Fmt.rupees(a)}.\n\nCorrect it if it was a typing mistake. If your amount is right, send it: the approver will see both figures."))
+                .setPositiveButton(tr("ठीक करूँगा", "Let me correct it")) { _, _ -> billRead = 0.0; amount.requestFocus() }
+                .setNegativeButton(tr("ऐसे ही भेजें", "Send as it is")) { _, _ -> save(a) }
+                .show()
+        }
     }
 
     private fun launchOdoCamera(o: Odo, title: String) {
@@ -831,6 +855,7 @@ class ClaimFormActivity : AppCompatActivity() {
             .put("journey", journeyMode)
             .put("odoStartTime", odoStart.time ?: 0L).put("odoEndTime", odoEnd.time ?: 0L)
             .put("odoStartStamp", odoStart.stamp).put("odoEndStamp", odoEnd.stamp)
+        if (!fuel && billRead > 0) claim.put("billRead", billRead)
         if (fixClaim != null) claim.put("fix", true)
         if (journeyMode) {
             JourneyTracker.km(this, claimId)?.let { claim.put("trackKm", it) }

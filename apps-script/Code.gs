@@ -79,7 +79,7 @@ function doPost(e) {
   try {
     const d = JSON.parse(e.postData.contents);
     if (d.key !== SHARED_KEY) return out({ ok: false, error: 'Not allowed' });
-    BIKE_RUNS = null; DUP_INDEX = null; SPLIT_INDEX = null;
+    BIKE_RUNS = null; DUP_INDEX = null; SPLIT_INDEX = null; WEB_USER_ = null;
     // the ERP server (erp.avipsolar.in) has its own key and is not an app
     if (String(d.kind).indexOf('erp') === 0) return out(Object.assign({ ok: true }, erpBridge_(d)));
     // after the move to the ERP server this sheet is only a copy: apps are sent to the new address
@@ -322,7 +322,8 @@ function rows(name) {
   return list;
 }
 
-const OPTIONAL_COLS = ['Claimed Via', 'GPS Distance (km)', 'GPS Route', 'GPS Stops', 'GPS Gaps'];
+// 'Bill Read (₹)': the total the phone read on the bill photo, kept only when it differs from the amount claimed
+const OPTIONAL_COLS = ['Claimed Via', 'GPS Distance (km)', 'GPS Route', 'GPS Stops', 'GPS Gaps', 'Bill Read (₹)'];
 /** A bill photo is required above this amount (own-bike fuel needs none: it is worked out from km). */
 const BILL_REQUIRED_ABOVE = 1000;
 /** Claims for expenses older than this many days are not accepted. */
@@ -339,7 +340,7 @@ const VIA_MANUAL = 'New claim';
  */
 function ensureSheet_() {
   const cache = CacheService.getScriptCache();
-  if (cache.get('sheet-ok-6')) return;
+  if (cache.get('sheet-ok-7')) return;
   const addCol = function (sh, title) {
     const last = sh.getLastColumn();
     if (sh.getMaxColumns && last >= sh.getMaxColumns()) sh.insertColumnAfter(last);
@@ -367,7 +368,7 @@ function ensureSheet_() {
     }
   }
   SpreadsheetApp.flush();
-  cache.put('sheet-ok-6', '1', 21600);
+  cache.put('sheet-ok-7', '1', 21600);
 }
 const DEFAULT_BIKES = ['Bajaj Chetak', 'HF Deluxe', 'Yamaha FZ'];
 
@@ -447,7 +448,9 @@ function toDate(v) {
 
 // ------------------------------------------------------------------ people & roles
 
-function me(d) { return authUser_(APP, d, false); }
+// WEB_USER_: set only by webCall_ (the ERP server's dashboard, for a person it has already identified); never from what a phone sends
+let WEB_USER_ = null;
+function me(d) { return WEB_USER_ || authUser_(APP, d, false); }
 function role(u) { return clean(u.role); }
 function canApprove(u) { return ['Approver', 'Admin'].indexOf(role(u)) >= 0; }
 function isAccounts(u) { return ['Accounts', 'Admin'].indexOf(role(u)) >= 0; }
@@ -583,6 +586,9 @@ function claimOut(c, withMember) {
       if (endT && endT - last.toMs < 120000) o.gpsStoppedAt = last.from;
       o.gaps = gp.map(function (x) { return x.from + '–' + x.to + ' (' + x.min + ' min)'; });
     }
+    // the bill photo seems to say another amount: for the approver to look at
+    if (num(c['Bill Read (₹)']) > 0) o.billRead = money(c['Bill Read (₹)']);
+    if (o.status === ST.PENDING) o.waitDays = waitDays_(c);
     // possible double claims, for the approver to look at
     const dup = dupOf_(c);
     if (dup.length) o.dupOf = dup;
@@ -593,6 +599,21 @@ function claimOut(c, withMember) {
     o.journeyHours = Math.round((c['End Photo Time'].getTime() - c['Start Photo Time'].getTime()) / 360000) / 10;
   return o;
 }
+
+/** What the phone read on the bill, kept only when it is a real figure that differs from the amount claimed. */
+function billRead_(c, amount, fuel) {
+  const b = money(c && c.billRead);
+  return !fuel && b >= 1 && b <= 500000 && Math.abs(b - money(amount)) >= 1 ? b : '';
+}
+
+/** Whole days a pending claim has waited since it was sent (or sent again after a correction). */
+function waitDays_(c) {
+  const t = c['Submitted On'] instanceof Date ? c['Submitted On'].getTime() : 0;
+  return t ? Math.max(0, Math.floor((Date.now() - t) / 86400000)) : 0;
+}
+/** After this many days waiting an approver is reminded; after ESCALATE_DAYS the founders are told. */
+const REMIND_DAYS = 2;
+const ESCALATE_DAYS = 7;
 
 /** "fromMs,toMs;…" → [{from, to (hh:mm a), min, toMs}] */
 function gapList_(v) {
@@ -896,6 +917,7 @@ function submitClaim(d) {
       'Bike': fuel ? (companyBike ? 'Company bike – ' + bikeNo : 'Own bike') : '',
       'Claimed Via': fuel ? (viaJourney ? VIA_JOURNEY : VIA_MANUAL) : '',
       'GPS Distance (km)': trackKm,
+      'Bill Read (₹)': billRead_(c, amount, fuel),
       'GPS Route': route,
       'GPS Stops': stops,
       'GPS Gaps': gaps,
@@ -978,6 +1000,7 @@ function resendClaim_(u, d, ex, v) {
   set['District / Location'] = clean(c.district, 80);
   set['KM Travelled'] = v.km > 0 ? (v.fuel ? v.km : Math.round(v.km)) : '';
   set['Amount (₹)'] = v.amount;
+  set['Bill Read (₹)'] = billRead_(c, v.amount, v.fuel);
   set['Payment Mode'] = clean(c.paymentMode, 30);
   set['Paid By'] = payBy;
   set['Status'] = ST.PENDING;
@@ -1181,6 +1204,19 @@ function webSettings_(u, op, d) {
   return Object.assign({ changed: changed }, settings());
 }
 
+/**
+ * The dashboard does what the app does, through the very same functions and rules, for a person the ERP server
+ * has already identified (it gives the person from the login service, not a token). Only the kinds listed here.
+ * Not reachable from a phone: doPost answers only the kinds in HANDLERS and clears WEB_USER_ first.
+ */
+const WEB_KINDS = ['decide', 'markPaid', 'decideAdvance', 'payAdvance', 'advanceRequests', 'pending', 'teamClaims'];
+function webCall_(u, kind, d) {
+  if (!u || !clean(u.name) || WEB_KINDS.indexOf(kind) < 0) throw new Error('Not allowed');
+  BIKE_RUNS = null; DUP_INDEX = null; SPLIT_INDEX = null; ROLE_BY_ID_ = null;
+  WEB_USER_ = u;
+  try { return HANDLERS[kind](d || {}) || {}; } finally { WEB_USER_ = null; }
+}
+
 /** The dashboard's way in (the ERP server calls it for a logged-in person): op 'check' or 'decide'. */
 function webClaim_(u, op, d) {
   BIKE_RUNS = null; DUP_INDEX = null; SPLIT_INDEX = null; ROLE_BY_ID_ = null;
@@ -1331,8 +1367,11 @@ function pending(d) {
   if (canApprove(u)) {
     rows(LOG).forEach(function (c) {
       if ((clean(c['Status']) || ST.PENDING) !== ST.PENDING || owns(u, c) || !canDecide(u, c, lim)) return;
-      out.claims.push({ id: clean(c['Claim ID']), member: clean(c['Team Member']), amount: money(c['Amount (₹)']), category: clean(c['Category']) });
+      out.claims.push({ id: clean(c['Claim ID']), member: clean(c['Team Member']), amount: money(c['Amount (₹)']), category: clean(c['Category']), days: waitDays_(c) });
     });
+    out.remindDays = REMIND_DAYS;
+    // a founder also hears of claims stuck with a manager for a week (a founder can decide any claim but their own)
+    if (isAdmin(u)) out.escalateDays = ESCALATE_DAYS;
     rows(REQ).forEach(function (r) {
       if (clean(r['Status']) !== RQ.PENDING || owns(u, r) || !canDecide(u, r, lim)) return;
       out.advances.push({ id: clean(r['Request ID']), member: clean(r['Team Member']), amount: money(r['Amount (₹)']), purpose: clean(r['Purpose']) });

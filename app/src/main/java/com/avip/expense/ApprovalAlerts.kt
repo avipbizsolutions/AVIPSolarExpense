@@ -79,6 +79,8 @@ object ApprovalAlerts {
         // remember only what is still waiting, so the list stays small
         prefs.edit().putStringSet("seen_" + u.id, now).apply()
 
+        if (u.canApprove) remind(c, u, r, claims)
+
         val newClaims = claims.filter { "c:" + it.optString("id") !in seen }
         val newAdv = advances.filter { "a:" + it.optString("id") !in seen }
         val newPay = toPay.filter { "p:" + it.optString("id") !in seen }
@@ -101,6 +103,29 @@ object ApprovalAlerts {
         val summary = if (u.canApprove) tr("कुल approval बाकी: $waiting", "Waiting in total: $waiting") else ""
 
         show(c, title.trim(), lines, summary)
+    }
+
+    /**
+     * Claims left waiting: once a day (between 9 AM and 8 PM) an approver is reminded of the ones waiting
+     * two days or more, and a founder is told which have waited a week.
+     */
+    private fun remind(c: Context, u: User, r: JSONObject, claims: List<JSONObject>) {
+        val after = r.optInt("remindDays", 0)
+        if (after <= 0) return
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        if (hour < 9 || hour >= 20) return
+        val prefs = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val today = Fmt.today()
+        if (prefs.getString("remind_" + u.id, "") == today) return
+        val late = claims.filter { it.optInt("days") >= after }.sortedByDescending { it.optInt("days") }
+        if (late.isEmpty()) return
+        prefs.edit().putString("remind_" + u.id, today).apply()
+        val week = r.optInt("escalateDays", 0)
+        val veryLate = if (week > 0) late.count { it.optInt("days") >= week } else 0
+        val title = if (veryLate > 0) tr("$veryLate claim एक हफ्ते से approval के लिए रुके हैं", "$veryLate claim" + (if (veryLate > 1) "s" else "") + " waiting a week or more")
+        else tr("${late.size} claim $after दिन से ज़्यादा से रुके हैं", "${late.size} claim" + (if (late.size > 1) "s" else "") + " waiting $after days or more")
+        val lines = late.map { tr("${it.optInt("days")} दिन · ", "${it.optInt("days")} days · ") + it.optString("member") + " · " + Fmt.rupees(it.optDouble("amount")) + " · " + it.optString("category") }
+        show(c, title, lines, tr("Approvals खोलकर निपटाएँ", "Open Approvals to decide them"), NOTE_ID + 7)
     }
 
     /**

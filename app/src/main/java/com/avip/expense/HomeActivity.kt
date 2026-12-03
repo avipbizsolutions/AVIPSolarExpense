@@ -539,6 +539,8 @@ fun android.content.Context.claimRow(c: Claim, showMember: Boolean, selected: Bo
         if (!c.hasPhoto) add(tr("Bill photo नहीं", "No bill photo"))
         if (c.odoGap != 0.0) add(tr("⚠ Odometer में ${Fmt.km(Math.abs(c.odoGap))} km का फर्क", "⚠ Odometer gap ${Fmt.km(Math.abs(c.odoGap))} km"))
         if (c.dupOf.isNotEmpty()) add(tr("⚠ दोबारा claim तो नहीं?", "⚠ Possible double claim"))
+        if (c.billRead > 0) add(tr("⚠ Bill पर ${Fmt.rupees(c.billRead)} दिखता है", "⚠ Bill seems to say ${Fmt.rupees(c.billRead)}"))
+        if (c.status == Status.PENDING && c.waitDays >= 2) add(tr("⏳ ${c.waitDays} दिन से approval बाकी", "⏳ Waiting ${c.waitDays} days"))
         if (c.longJourney) add(tr("⚠ Journey ${journeyLength(c.journeyHours)} खुली रही", "⚠ Journey open ${journeyLength(c.journeyHours)}"))
         if (c.gpsStoppedAt.isNotBlank()) add(tr("⚠ GPS ${c.gpsStoppedAt} पर बंद", "⚠ GPS stopped at ${c.gpsStoppedAt}"))
         if (c.status == Status.REJECTED && c.remarks.isNotBlank()) add(tr("कारण: ", "Reason: ") + c.remarks)

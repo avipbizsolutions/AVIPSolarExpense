@@ -71,6 +71,9 @@ class ClaimActivity : AppCompatActivity() {
         if (c.status == Status.CORRECTION) body.addView(note(tr("सुधार के लिए वापस भेजा गया: ", "Sent back for correction: ") + c.remarks.ifBlank { "—" } + "\n" + c.approvedBy + " · " + Fmt.date(c.approvedOn), 0xFFFFE8D6.toInt(), 0xFFB45309.toInt()))
         if (c.status == Status.REJECTED) body.addView(note(tr("Reject का कारण: ", "Reason for rejection: ") + c.remarks.ifBlank { "—" } + "\n" + c.approvedBy + " · " + Fmt.date(c.approvedOn), Ui.DANGER_LIGHT, Ui.DANGER))
 
+        if (u.seesTeam && c.billRead > 0) body.addView(note(tr("⚠ Bill की photo पर ${Fmt.rupees(c.billRead)} लिखा दिखता है, claim ${Fmt.rupees(c.amount)} का है। Bill देखकर मिलाएँ। (Phone ने photo से पढ़ा है — गलत भी हो सकता है।)",
+            "⚠ The bill photo seems to say ${Fmt.rupees(c.billRead)}, and the claim is for ${Fmt.rupees(c.amount)}. Check it against the bill. (Read from the photo by the phone: it can be wrong.)"), Ui.DANGER_LIGHT, Ui.DANGER), lp().margins(this, b = 10))
+        if (u.seesTeam && c.status == Status.PENDING && c.waitDays >= 2) body.addView(note(tr("⏳ यह claim ${c.waitDays} दिन से approval के लिए रुका है।", "⏳ This claim has been waiting ${c.waitDays} days for approval."), 0xFFFFE8D6.toInt(), 0xFFB45309.toInt()), lp().margins(this, b = 10))
         if (u.seesTeam && c.dupOf.isNotEmpty()) body.addView(note(tr("⚠ दोबारा claim तो नहीं? इसी व्यक्ति का ऐसा ही claim और है: ", "⚠ Possible double claim. This person has a similar claim: ") + c.dupOf.joinToString(", ") +
             (if (c.isFuel) tr(" (journey का समय एक-दूसरे पर चढ़ता है)", " (the journey times overlap)") else tr(" (वही तारीख, amount और category)", " (same date, amount and category)")), Ui.SUN_LIGHT, Ui.SUN_TEXT).apply {
             setOnClickListener {
