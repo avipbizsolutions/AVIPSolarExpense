@@ -35,6 +35,20 @@ jobs:
           echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
           echo "VERSION_NAME=1.0.$code" >> "$GITHUB_ENV"
 
+      - name: Firebase project file
+        env:
+          GSJ: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          # for push notifications; kept as a secret, written only for this build
+          if [ -n "$GSJ" ]; then
+            printf '%s' "$GSJ" > app/google-services.json
+            python3 -c 'import json,sys; d=json.load(open("app/google-services.json")); ok=any(c["client_info"]["android_client_info"]["package_name"]=="com.avip.expense" for c in d["client"]); sys.exit(0 if ok else 1)' \
+              && echo "Firebase project file: ok" \
+              || { rm -f app/google-services.json; echo "::warning::GOOGLE_SERVICES_JSON is not the google-services.json of the Android app com.avip.expense: this build has no push notifications."; }
+          else
+            echo "::warning::GOOGLE_SERVICES_JSON is not set: this build has no push notifications."
+          fi
+
       - name: Build APK
         run: |
           set -o pipefail

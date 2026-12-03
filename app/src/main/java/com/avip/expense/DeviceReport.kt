@@ -35,9 +35,12 @@ object DeviceReport {
         if (Session.token(c).isBlank() || busy) return
         val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val id = p.getString("id", null) ?: java.util.UUID.randomUUID().toString().also { p.edit().putString("id", it).apply() }
+        Push.refresh(c)
         val body = JSONObject().put("installId", id).put("appVersion", Updater.currentVersionName(c))
             .put("model", listOf(Build.MANUFACTURER, Build.MODEL).filter { !it.isNullOrBlank() }.joinToString(" "))
             .put("android", Build.VERSION.RELEASE ?: "").put("perms", perms(c))
+        // where Firebase reaches this phone, for push notifications
+        Push.token(c).takeIf { it.isNotBlank() }?.let { body.put("push", it) }
         val sign = body.toString() + "|" + Session.token(c).hashCode()
         if (sign == p.getString("sent", "") && System.currentTimeMillis() - p.getLong("at", 0L) < 6 * 3_600_000L) return
         busy = true

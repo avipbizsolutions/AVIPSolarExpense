@@ -3,6 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Push notifications (Firebase): the project file comes from a GitHub secret at build time and is never in the repository.
+// A build without it still works; the app then only uses its 15-minute check.
+if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
+
 android {
     namespace = "com.avip.expense"
     compileSdk = 34
@@ -61,6 +65,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+    // push notifications: the office tells the phone to look for news at once
+    implementation(platform("com.google.firebase:firebase-bom:33.1.2"))
+    implementation("com.google.firebase:firebase-messaging")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
     // reads the odometer number from the photo, on the phone (model comes with Google Play services)
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
