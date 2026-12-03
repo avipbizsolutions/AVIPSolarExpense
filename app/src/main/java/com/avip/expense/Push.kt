@@ -32,7 +32,12 @@ object Push {
         try {
             if (FirebaseApp.getApps(c).isEmpty()) return // a build without the Firebase project file
             FirebaseMessaging.getInstance().token.addOnSuccessListener { t ->
-                if (!t.isNullOrBlank() && t != token(c)) { save(c, t); DeviceReport.send(c) }
+                if (!t.isNullOrBlank() && t != token(c)) {
+                    save(c, t)
+                    DeviceReport.send(c)
+                    // (a report may be on its way without the address: once more a little later, so one opening of the app is enough)
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ DeviceReport.send(c) }, 6000)
+                }
             }
         } catch (_: Throwable) {
         }
