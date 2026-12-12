@@ -533,21 +533,24 @@ fun android.content.Context.claimRow(c: Claim, showMember: Boolean, selected: Bo
             addView(statusPill(c.status), lp(WRAP, WRAP).margins(context, t = 4))
         })
     })
-    val extra = buildList {
-        if (c.paidBy == "Advance") add(tr("Advance से", "From advance"))
-        if (c.paidBy == "Company") add(tr("Company ने दिया", "Paid by company"))
-        if (!c.hasPhoto) add(tr("Bill photo नहीं", "No bill photo"))
-        if (c.odoGap != 0.0) add(tr("⚠ Odometer में ${Fmt.km(Math.abs(c.odoGap))} km का फर्क", "⚠ Odometer gap ${Fmt.km(Math.abs(c.odoGap))} km"))
-        if (c.dupOf.isNotEmpty()) add(tr("⚠ दोबारा claim तो नहीं?", "⚠ Possible double claim"))
-        if (c.billRead > 0) add(tr("⚠ Bill पर ${Fmt.rupees(c.billRead)} दिखता है", "⚠ Bill seems to say ${Fmt.rupees(c.billRead)}"))
-        if (c.status == Status.PENDING && c.waitDays >= 2) add(tr("⏳ ${c.waitDays} दिन से approval बाकी", "⏳ Waiting ${c.waitDays} days"))
-        if (c.longJourney) add(tr("⚠ Journey ${journeyLength(c.journeyHours)} खुली रही", "⚠ Journey open ${journeyLength(c.journeyHours)}"))
-        if (c.gpsStoppedAt.isNotBlank()) add(tr("⚠ GPS ${c.gpsStoppedAt} पर बंद", "⚠ GPS stopped at ${c.gpsStoppedAt}"))
-        if (c.status == Status.REJECTED && c.remarks.isNotBlank()) add(tr("कारण: ", "Reason: ") + c.remarks)
-        if (c.status == Status.CORRECTION) add(tr("ठीक करके फिर भेजें: ", "Correct and resend: ") + c.remarks.ifBlank { "—" })
-    }
+    val extra = claimFlags(c)
     if (extra.isNotEmpty()) addView(text(extra.joinToString(" · "), 12f, if (c.status == Status.REJECTED) Ui.DANGER else if (c.status == Status.CORRECTION) 0xFFB45309.toInt() else Ui.SUN_TEXT), lp().margins(context, t = 6))
     setOnClickListener { onClick() }
+}
+
+/** Short notes on a claim worth a look: no bill photo, odometer gap, possible double claim, waiting, … */
+fun claimFlags(c: Claim): List<String> = buildList {
+    if (c.paidBy == "Advance") add(tr("Advance से", "From advance"))
+    if (c.paidBy == "Company") add(tr("Company ने दिया", "Paid by company"))
+    if (!c.hasPhoto) add(tr("Bill photo नहीं", "No bill photo"))
+    if (c.odoGap != 0.0) add(tr("⚠ Odometer में ${Fmt.km(Math.abs(c.odoGap))} km का फर्क", "⚠ Odometer gap ${Fmt.km(Math.abs(c.odoGap))} km"))
+    if (c.dupOf.isNotEmpty()) add(tr("⚠ दोबारा claim तो नहीं?", "⚠ Possible double claim"))
+    if (c.billRead > 0) add(tr("⚠ Bill पर ${Fmt.rupees(c.billRead)} दिखता है", "⚠ Bill seems to say ${Fmt.rupees(c.billRead)}"))
+    if (c.status == Status.PENDING && c.waitDays >= 2) add(tr("⏳ ${c.waitDays} दिन से approval बाकी", "⏳ Waiting ${c.waitDays} days"))
+    if (c.longJourney) add(tr("⚠ Journey ${journeyLength(c.journeyHours)} खुली रही", "⚠ Journey open ${journeyLength(c.journeyHours)}"))
+    if (c.gpsStoppedAt.isNotBlank()) add(tr("⚠ GPS ${c.gpsStoppedAt} पर बंद", "⚠ GPS stopped at ${c.gpsStoppedAt}"))
+    if (c.status == Status.REJECTED && c.remarks.isNotBlank()) add(tr("कारण: ", "Reason: ") + c.remarks)
+    if (c.status == Status.CORRECTION) add(tr("ठीक करके फिर भेजें: ", "Correct and resend: ") + c.remarks.ifBlank { "—" })
 }
 
 /** 30 → "30 h", 75 → "3 days". */
