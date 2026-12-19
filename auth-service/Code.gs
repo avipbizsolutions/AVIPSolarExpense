@@ -86,6 +86,7 @@ const HANDLERS = {
   setAccess: setAccess,
   addUser: addUser,
   editUser: editUser,
+  deleteUser: deleteUser,
   resetPin: resetPin,
 };
 
@@ -439,6 +440,9 @@ function addUser(d) {
     });
     let top = 0;
     all.list.forEach(function (x) { const m = /^AVIP(\d+)$/.exec(x.id); if (m) top = Math.max(top, Number(m[1])); });
+    // an Employee ID is never given twice: the IDs of deleted people are still in the Access Log
+    const logSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Access Log');
+    if (logSheet && logSheet.getLastRow() > 1) logSheet.getDataRange().getValues().forEach(function (r) { const m = /^AVIP(\d+)$/.exec(clean(r[3])); if (m) top = Math.max(top, Number(m[1])); });
     const id = 'AVIP' + (top + 1 < 1000 ? ('00' + (top + 1)).slice(-3) : String(top + 1));
     const headers = all.sh.getRange(1, 1, 1, all.sh.getLastColumn()).getValues()[0].map(clean);
     const row = headers.map(function () { return ''; });
@@ -487,6 +491,28 @@ function editUser(d) {
     changes.forEach(function (c) { setCell(all.sh, u.row, c.col, c.value); });
     if (changes.length) accessLog_(by, u, changes.map(function (c) { return c.text; }).join('; '));
     return { person: personOut_(readUsers().list.filter(function (x) { return x.row === u.row; })[0]), changed: changes.map(function (c) { return c.text; }) };
+  } finally {
+    try { lock.releaseLock(); } catch (_) {}
+  }
+}
+
+/**
+ * A founder deletes a person who has left, for good: the line is removed from the Users tab, so the mobile number can no
+ * longer log in anywhere and can be given to a new person. Only a person who is already Disabled can be deleted (two steps,
+ * so one wrong click removes nobody), and never oneself. The Access Log keeps who deleted whom; the Employee ID is not reused.
+ */
+function deleteUser(d) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const all = readUsers();
+    const by = founderOnly_(all.list, d.byId), u = oneUser_(all, d.id);
+    if (u.id === by.id) throw new Error('You cannot delete yourself. Ask another founder to do it.');
+    if (u.active) throw new Error('Set the Status to Disabled first. Only a disabled person can be deleted.');
+    accessLog_(by, u, 'Deleted. Mobile ' + u.mobile + (u.designation ? '; ' + u.designation : '') + (u.team ? '; team ' + u.team : '') + '; ' +
+      roleApps_(all).map(function (app) { return APP_ROLE_COLUMN[app] + ': ' + (u.roles[app] || 'none'); }).join('; '));
+    all.sh.deleteRow(u.row);
+    return { deleted: personOut_(u) };
   } finally {
     try { lock.releaseLock(); } catch (_) {}
   }
